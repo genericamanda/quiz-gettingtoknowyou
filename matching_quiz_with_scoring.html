@@ -1,0 +1,254 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Matching Quiz — Names & Foods (with Scoring)</title>
+<style>
+  body { font-family: Arial, sans-serif; padding: 20px; }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  .sub { color:#555; margin:0 0 10px 0 }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .panel { border: 1px solid #ccc; border-radius: 10px; padding: 15px; }
+  .item { margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap:12px; }
+  .dropzone { border: 2px dashed #999; border-radius: 8px; padding: 8px; min-height: 32px; flex: 1; background:#fff }
+  .choices { min-height: 140px; border: 2px dashed #999; border-radius: 8px; padding: 8px; background: #fafafa; }
+  .choice { padding: 6px 10px; background: #eee; border: 1px solid #999; border-radius: 6px; cursor: grab; margin: 5px; display: inline-block; }
+  .correct { border-color: green !important; }
+  .incorrect { border-color: red !important; }
+  .hover { box-shadow: 0 0 0 3px rgba(0, 120, 255, 0.15); border-color: #60a5fa; }
+  .buttons { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items:center }
+  .muted { opacity: .65 }
+  .scorebox { margin-top: 10px; font-weight: 700; }
+  .stats { color:#444; font-size: 0.95rem }
+  .right { color:#16a34a }
+  .wrong { color:#dc2626 }
+  .sep { color:#999 }
+  label { display:inline-flex; align-items:center; gap:8px; }
+</style>
+</head>
+<body>
+<h1>Matching Quiz — Names & Foods</h1>
+<p class="sub">Drag answers to each name. You can drag options back into Column B. Use <strong>Reveal Answers</strong> to auto‑fill the correct matches, and <strong>Hide Answers</strong> to go back to your work.</p>
+
+<div class="buttons" style="margin-bottom:8px">
+  <label><input type="checkbox" id="instant" checked> Instant scoring (updates live)</label>
+</div>
+
+<div class="grid">
+  <div class="panel">
+    <h3>Column A</h3>
+    <div id="leftCol"></div>
+  </div>
+
+  <div class="panel">
+    <h3>Column B</h3>
+    <div id="choices" class="choices" aria-label="Choices box (drop here to return answers)"></div>
+  </div>
+</div>
+
+<div class="buttons">
+  <button id="checkBtn">Check Answers</button>
+  <button id="resetBtn">Reset Quiz</button>
+  <button id="shuffleBtn">Shuffle Choices</button>
+  <button id="revealBtn">Reveal Answers</button>
+  <button id="hideBtn" class="muted" disabled>Hide Answers</button>
+  <div class="scorebox" id="scoreBox">Score: 0 / 0</div>
+</div>
+<p class="stats" id="stats"></p>
+
+<script>
+
+const PAIRS = [
+  { id: 'p1',  a: 'Scott Thebiay',              b: 'Cold, left over mac n cheese (SO GOOD!!!!!)' },
+  { id: 'p2',  a: 'Brady Banfield',             b: 'Pizza and homemade apple sauce' },
+  { id: 'p3',  a: 'Amanda Starker',             b: 'Frozen cheese sticks' },
+  { id: 'p4',  a: 'Dan Gruhn',                  b: 'Sauerkraut' },
+  { id: 'p5',  a: 'Brendan Borgues-Schroeder',  b: 'Pizza is bad' },
+  { id: 'p6',  a: 'Juan Pablo Pigott',          b: 'Seaweed' },
+  { id: 'p7',  a: 'Dan Zeller',                 b: 'Kimchi/Fermented foods' },
+  { id: 'p8',  a: 'Jean Johnson',               b: 'Cincinnati chili' },
+  { id: 'p9',  a: 'Justin Rostad',              b: 'BBQ' },
+  { id: 'p10', a: 'Kathleen Goodenough',        b: 'Fried squirrel' },
+  { id: 'p11', a: 'Tina Bengston',              b: 'Toast - peanut butter - bacon' },
+  { id: 'p12', a: 'Kimberly Stelling',          b: 'Sauerkraut' },
+];
+
+
+let dragged = null;
+const leftCol = document.getElementById('leftCol');
+const choicesContainer = document.getElementById('choices');
+let initialHTML = '';
+let savedUserState = null; // used for Hide Answers
+let attempts = 0; // count how many times Check Answers was pressed
+
+function buildUI(){
+  leftCol.innerHTML = '';
+  choicesContainer.innerHTML = '';
+
+  // Build left prompts with empty dropzones
+  PAIRS.forEach(pair => {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `<span>${pair.a}</span><div class="dropzone" data-id="${pair.id}" aria-label="Drop choice for ${pair.a}"></div>`;
+    leftCol.appendChild(row);
+  });
+
+  // Build choices chips
+  PAIRS.forEach(pair => {
+    const chip = document.createElement('div');
+    chip.className = 'choice';
+    chip.setAttribute('draggable','true');
+    chip.dataset.choice = pair.id;
+    chip.textContent = pair.b;
+    choicesContainer.appendChild(chip);
+  });
+
+  attachHandlers(document);
+  cacheInitialChoices();
+  updateScoreDisplay();
+}
+
+function attachHandlers(scope=document){
+  scope.querySelectorAll('.choice').forEach(choice => {
+    choice.addEventListener('dragstart', e => { dragged = e.target; });
+  });
+  scope.querySelectorAll('.dropzone, .choices').forEach(zone => {
+    zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('hover');});
+    zone.addEventListener('dragleave', () => zone.classList.remove('hover'));
+    zone.addEventListener('drop', e => {
+      e.preventDefault(); zone.classList.remove('hover');
+      if (dragged) { zone.appendChild(dragged); }
+      // Clear any previous feedback on this zone when changed
+      if(zone.classList.contains('dropzone')) zone.classList.remove('correct','incorrect');
+      if(document.getElementById('instant').checked) updateScoreDisplay();
+    });
+  });
+}
+
+function computeScore(){
+  let correct = 0; let filled = 0; const total = PAIRS.length;
+  document.querySelectorAll('.dropzone').forEach(zone => {
+    const placed = zone.querySelector('.choice');
+    if(placed){
+      filled++;
+      if(placed.dataset.choice === zone.dataset.id) correct++;
+    }
+  });
+  return {correct, filled, total};
+}
+
+function updateScoreDisplay(){
+  const {correct, filled, total} = computeScore();
+  document.getElementById('scoreBox').textContent = `Score: ${correct} / ${total}`;
+  document.getElementById('stats').innerHTML = `Filled: <span class="right">${filled}</span> / ${total} <span class="sep">|</span> Correct so far: <span class="right">${correct}</span> <span class="sep">|</span> Attempts: ${attempts}`;
+}
+
+function checkAnswers(){
+  attempts++;
+  document.querySelectorAll('.dropzone').forEach(zone => {
+    const expected = zone.dataset.id;
+    const placed = zone.querySelector('.choice');
+    zone.classList.remove('correct','incorrect');
+    if(!placed) return;
+    if(placed.dataset.choice === expected) zone.classList.add('correct');
+    else zone.classList.add('incorrect');
+  });
+  updateScoreDisplay();
+}
+
+function cacheInitialChoices(){
+  initialHTML = Array.from(choicesContainer.children).map(c => c.outerHTML).join('');
+}
+
+function resetQuiz(){
+  attempts = 0;
+  document.querySelectorAll('.dropzone').forEach(zone => {
+    zone.classList.remove('correct','incorrect');
+    const items = zone.querySelectorAll('.choice');
+    items.forEach(ch => choicesContainer.appendChild(ch));
+    zone.innerHTML = '';
+  });
+  choicesContainer.innerHTML = initialHTML;
+  attachHandlers(choicesContainer);
+  savedUserState = null;
+  updateRevealButtons(false);
+  updateScoreDisplay();
+}
+
+function shuffleChoices(){
+  // Move any placed chips back first (optional)
+  document.querySelectorAll('.dropzone .choice').forEach(ch => choicesContainer.appendChild(ch));
+  const nodes = Array.from(choicesContainer.children);
+  for(let i = nodes.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random()*(i+1));
+    choicesContainer.appendChild(nodes[j]);
+    nodes.splice(j,1);
+  }
+  updateScoreDisplay();
+}
+
+function snapshotUserState(){
+  const state = {};
+  document.querySelectorAll('.dropzone').forEach(zone => {
+    const chip = zone.querySelector('.choice');
+    state[zone.dataset.id] = chip ? chip.dataset.choice : null;
+  });
+  const pool = Array.from(choicesContainer.querySelectorAll('.choice')).map(c => c.dataset.choice);
+  return { assignments: state, pool };
+}
+
+function restoreUserState(state){
+  if(!state) return;
+  document.querySelectorAll('.dropzone .choice').forEach(ch => choicesContainer.appendChild(ch));
+  Object.entries(state.assignments).forEach(([promptId, choiceId]) => {
+    if(!choiceId) return;
+    const chip = choicesContainer.querySelector(`.choice[data-choice="${choiceId}"]`);
+    const dz = document.querySelector(`.dropzone[data-id="${promptId}"]`);
+    if(chip && dz){ dz.appendChild(chip); }
+  });
+  updateScoreDisplay();
+}
+
+function revealAnswers(){
+  if(!savedUserState){ savedUserState = snapshotUserState(); }
+  document.querySelectorAll('.dropzone .choice').forEach(ch => choicesContainer.appendChild(ch));
+  PAIRS.forEach(pair => {
+    const chip = choicesContainer.querySelector(`.choice[data-choice="${pair.id}"]`);
+    const dz = document.querySelector(`.dropzone[data-id="${pair.id}"]`);
+    if(chip && dz){ dz.appendChild(chip); dz.classList.add('correct'); }
+  });
+  updateRevealButtons(true);
+  updateScoreDisplay();
+}
+
+function hideAnswers(){
+  document.querySelectorAll('.dropzone').forEach(dz => dz.classList.remove('correct','incorrect'));
+  if(savedUserState){ restoreUserState(savedUserState); }
+  updateRevealButtons(false);
+  updateScoreDisplay();
+}
+
+function updateRevealButtons(showing){
+  const revealBtn = document.getElementById('revealBtn');
+  const hideBtn = document.getElementById('hideBtn');
+  if(showing){
+    revealBtn.disabled = true; revealBtn.classList.add('muted');
+    hideBtn.disabled = false; hideBtn.classList.remove('muted');
+  }else{
+    revealBtn.disabled = false; revealBtn.classList.remove('muted');
+    hideBtn.disabled = true; hideBtn.classList.add('muted');
+  }
+}
+
+document.getElementById('checkBtn').addEventListener('click', checkAnswers);
+document.getElementById('resetBtn').addEventListener('click', resetQuiz);
+document.getElementById('shuffleBtn').addEventListener('click', shuffleChoices);
+document.getElementById('revealBtn').addEventListener('click', revealAnswers);
+document.getElementById('hideBtn').addEventListener('click', hideAnswers);
+
+buildUI();
+</script>
+</body>
+</html>
